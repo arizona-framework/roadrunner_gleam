@@ -232,7 +232,8 @@ pub fn small_max_message_size_takes_a_ping_test() {
     |> websocket.upgrade
   })
   let #(socket, _) = ws_connect(port, "/")
-  let payload = <<"a ping of over 10 bytes">>
+  // The longest a ping may be.
+  let payload = <<0:size(1000)>>
   ws_send(socket, atom.create("ping"), payload)
   assert ws_recv(socket) == #(atom.create("pong"), payload)
   // A message over its own limit is still refused.
