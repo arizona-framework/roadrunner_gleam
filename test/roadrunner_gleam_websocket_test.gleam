@@ -204,7 +204,9 @@ pub fn max_frame_size_wins_test() {
     |> websocket.max_frame_size(1000)
     |> websocket.max_message_size(3_000_000)
   }
-  let #(opcode, payload) = send_large("rg_ws_frame", limits)
+  // Just over the limit, so the server has read all of it when it closes.
+  let #(opcode, payload) =
+    send_binary("rg_ws_frame", limits, <<0:size(16_000)>>)
   assert opcode == atom.create("close")
   assert bit_array.slice(payload, 0, 2) == Ok(<<1009:16>>)
 }
@@ -244,6 +246,11 @@ pub fn small_max_message_size_takes_a_ping_test() {
 
 /// What a session with `limits` answers to one frame of 2,000,000 bytes: its size.
 fn send_large(name, limits) {
+  send_binary(name, limits, <<0:size(16_000_000)>>)
+}
+
+/// What a session with `limits` answers to `data` in one frame: its size.
+fn send_binary(name, limits, data) {
   use listener, port <- serve(name, fn(_) {
     websocket.new(
       on_init: fn(_) { websocket.continue(Nil) },
@@ -262,7 +269,7 @@ fn send_large(name, limits) {
     |> websocket.upgrade
   })
   let #(socket, _) = ws_connect(port, "/")
-  ws_send(socket, atom.create("binary"), <<0:size(16_000_000)>>)
+  ws_send(socket, atom.create("binary"), data)
   let answer = ws_recv(socket)
   ws_close(socket)
   roadrunner_gleam.stop(listener)
