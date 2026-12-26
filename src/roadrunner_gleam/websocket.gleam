@@ -34,6 +34,7 @@ import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Selector, type Subject}
 import gleam/http/response as http_response
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import roadrunner_gleam/response.{type Response}
@@ -178,12 +179,13 @@ pub fn compress(
   option(builder, "compress", dynamic.bool(compress))
 }
 
-/// The largest message, in bytes, the client may send.
+/// The largest message, in bytes, the client may send. A frame may be as
+/// large, unless `max_frame_size` says otherwise.
 pub fn max_message_size(
   builder: Builder(state, custom),
   bytes: Int,
 ) -> Builder(state, custom) {
-  option(builder, "max_message_size", dynamic.int(bytes))
+  option(builder, "max_message_size", size_limit(bytes))
 }
 
 /// The largest frame, in bytes, the client may send.
@@ -191,7 +193,7 @@ pub fn max_frame_size(
   builder: Builder(state, custom),
   bytes: Int,
 ) -> Builder(state, custom) {
-  option(builder, "max_frame_size", dynamic.int(bytes))
+  option(builder, "max_frame_size", size_limit(bytes))
 }
 
 /// Hibernate the session after this many milliseconds without messages,
@@ -240,6 +242,25 @@ fn option(
   Builder(..builder, options:)
 }
 
+/// Roadrunner refuses an upgrade with a limit over 2^31 - 1.
+fn size_limit(bytes: Int) -> Dynamic {
+  dynamic.int(int.min(bytes, 0x7FFFFFFF))
+}
+
+/// A message sent in one frame has to pass both limits, so the message's
+/// limit alone sets the frame's too.
+fn with_frame_limit(builder: Builder(state, custom)) -> Builder(state, custom) {
+  let frame = atom.create("max_frame_size")
+  case
+    dict.has_key(builder.options, frame),
+    dict.get(builder.options, atom.create("max_message_size"))
+  {
+    False, Ok(bytes) ->
+      Builder(..builder, options: dict.insert(builder.options, frame, bytes))
+    _, _ -> builder
+  }
+}
+
 /// The response that upgrades the request to the session. Headers set on
 /// it with `gleam/http/response.set_header` go on the `101 Switching Protocols`
 /// response, such as a `set-cookie`.
@@ -247,7 +268,7 @@ pub fn upgrade(builder: Builder(state, custom)) -> Response {
   http_response.Response(
     status: 101,
     headers: [],
-    body: response.WebSocket(to_upgrade(builder)),
+    body: response.WebSocket(to_upgrade(with_frame_limit(builder))),
   )
 }
 

@@ -98,11 +98,14 @@ recv_head(Socket, Acc) ->
 %% Send one masked frame with a payload under 126 bytes.
 ws_send(Socket, Opcode, Payload) ->
     Mask = <<1, 2, 3, 4>>,
-    Size = byte_size(Payload),
-    true = Size < 126,
+    Size = payload_size(byte_size(Payload)),
     Masked = mask(Payload, Mask, <<>>),
-    ok = gen_tcp:send(Socket, <<1:1, 0:3, (opcode(Opcode)):4, 1:1, Size:7, Mask/binary, Masked/binary>>),
+    ok = gen_tcp:send(Socket, <<1:1, 0:3, (opcode(Opcode)):4, 1:1, Size/bits, Mask/binary, Masked/binary>>),
     nil.
+
+payload_size(Size) when Size < 126 -> <<Size:7>>;
+payload_size(Size) when Size < 65536 -> <<126:7, Size:16>>;
+payload_size(Size) -> <<127:7, Size:64>>.
 
 mask(<<Byte, Rest/binary>>, <<M, _/binary>> = Mask, Acc) ->
     <<_, MaskRest/binary>> = Mask,
