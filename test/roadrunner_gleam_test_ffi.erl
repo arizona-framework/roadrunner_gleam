@@ -173,7 +173,9 @@ unix_get(Path) ->
     _ = file:delete(Path),
     Body.
 
+%% The address to bind at `Path`, freed of what a killed run left there.
 unix_address(Path) ->
+    _ = file:delete(Path),
     {local, Path}.
 
 recv_all(Socket, Acc) ->

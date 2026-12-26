@@ -204,7 +204,7 @@ pub fn max_frame_size_wins_test() {
     |> websocket.max_frame_size(1000)
     |> websocket.max_message_size(3_000_000)
   }
-  // Just over the limit, so the server has read all of it when it closes.
+  // Small enough to arrive at once, so the server has read all of it when it closes.
   let #(opcode, payload) =
     send_binary("rg_ws_frame", limits, <<0:size(16_000)>>)
   assert opcode == atom.create("close")

@@ -139,7 +139,7 @@ pub fn ip_address_to_string(ip_address: IpAddress) -> String
 
 /// The client's IP address. Behind trusted proxies configured with the
 /// listener's `real_ip` option, this is the address they forwarded;
-/// otherwise it is the peer's.
+/// otherwise it is the peer's, which fails over a Unix socket.
 @external(erlang, "roadrunner_gleam_ffi", "client_ip")
 pub fn client_ip(request: Request) -> Result(IpAddress, Nil)
 
