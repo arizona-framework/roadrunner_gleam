@@ -1,7 +1,7 @@
 -module(roadrunner_gleam_test_ffi).
 -export([request/4, silence_logger/0, write_cert/1, tls_get/1, alpn/1]).
 -export([ws_connect/2, ws_send/3, ws_recv/1, ws_close/1, open_get/2, raw_request/2]).
--export([curl/1, h3_request/4, ws_closed/1]).
+-export([unix_get/1, unix_address/1, curl/1, h3_request/4, ws_closed/1]).
 -export([min_heap_size/0, default_min_heap_size/0, rounded_heap_size/1, alloc/0]).
 
 %% A test certificate chain and key written as PEM files under `Dir`.
@@ -98,11 +98,14 @@ recv_head(Socket, Acc) ->
 %% Send one masked frame with a payload under 126 bytes.
 ws_send(Socket, Opcode, Payload) ->
     Mask = <<1, 2, 3, 4>>,
-    Size = byte_size(Payload),
-    true = Size < 126,
+    Size = payload_size(byte_size(Payload)),
     Masked = mask(Payload, Mask, <<>>),
-    ok = gen_tcp:send(Socket, <<1:1, 0:3, (opcode(Opcode)):4, 1:1, Size:7, Mask/binary, Masked/binary>>),
+    ok = gen_tcp:send(Socket, <<1:1, 0:3, (opcode(Opcode)):4, 1:1, Size/bits, Mask/binary, Masked/binary>>),
     nil.
+
+payload_size(Size) when Size < 126 -> <<Size:7>>;
+payload_size(Size) when Size < 65536 -> <<126:7, Size:16>>;
+payload_size(Size) -> <<127:7, Size:64>>.
 
 mask(<<Byte, Rest/binary>>, <<M, _/binary>> = Mask, Acc) ->
     <<_, MaskRest/binary>> = Mask,
@@ -160,6 +163,20 @@ raw_request(Port, Request) ->
     {ok, Socket} = gen_tcp:connect("127.0.0.1", Port, [binary, {active, false}]),
     ok = gen_tcp:send(Socket, Request),
     recv_all(Socket, <<>>).
+
+%% The body of a GET over the Unix socket at `Path`, whose file is then deleted.
+unix_get(Path) ->
+    {ok, Socket} = gen_tcp:connect({local, Path}, 0, [binary, {active, false}]),
+    ok = gen_tcp:send(Socket, ~"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n"),
+    [_Head, Body] = binary:split(recv_all(Socket, <<>>), ~"\r\n\r\n"),
+    ok = gen_tcp:close(Socket),
+    _ = file:delete(Path),
+    Body.
+
+%% The address to bind at `Path`, freed of what a killed run left there.
+unix_address(Path) ->
+    _ = file:delete(Path),
+    {local, Path}.
 
 recv_all(Socket, Acc) ->
     case gen_tcp:recv(Socket, 0, 5000) of

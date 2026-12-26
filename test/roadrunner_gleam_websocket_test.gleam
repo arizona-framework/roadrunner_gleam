@@ -144,6 +144,34 @@ pub fn custom_message_test() {
   roadrunner_gleam.stop(listener)
 }
 
+pub fn on_close_without_a_code_test() {
+  assert client_close("rg_ws_on_close_no_code", <<>>) == Ok(websocket.Remote)
+}
+
+pub fn on_close_with_a_reason_test() {
+  assert client_close("rg_ws_on_close_reason", <<4000:16, "bye">>)
+    == Ok(websocket.Remote)
+}
+
+/// The reason `on_close` gets when the client sends a close frame with `payload`.
+fn client_close(name, payload) {
+  let self = process.new_subject()
+  use listener, port <- serve(name, fn(_) {
+    websocket.new(
+      on_init: fn(_) { websocket.continue(Nil) },
+      handler: fn(state, _) { websocket.continue(state) },
+    )
+    |> websocket.on_close(fn(_, reason) { process.send(self, reason) })
+    |> websocket.upgrade
+  })
+  let #(socket, _) = ws_connect(port, "/")
+  ws_send(socket, atom.create("close"), payload)
+  let reason = process.receive(self, 1000)
+  ws_close(socket)
+  roadrunner_gleam.stop(listener)
+  reason
+}
+
 pub fn on_close_test() {
   let self = process.new_subject()
   use listener, port <- serve("rg_ws_on_close", fn(_) {
@@ -162,6 +190,91 @@ pub fn on_close_test() {
   assert process.receive(self, 1000) == Ok(#("state", websocket.Remote))
   ws_close(socket)
   roadrunner_gleam.stop(listener)
+}
+
+pub fn max_message_size_test() {
+  // Over Roadrunner's own limit, sent as one frame.
+  assert send_large("rg_ws_message", websocket.max_message_size(_, 3_000_000))
+    == text_frame("2000000")
+}
+
+pub fn max_frame_size_wins_test() {
+  let limits = fn(builder) {
+    builder
+    |> websocket.max_frame_size(1000)
+    |> websocket.max_message_size(3_000_000)
+  }
+  // Small enough to arrive at once, so the server has read all of it when it closes.
+  let #(opcode, payload) =
+    send_binary("rg_ws_frame", limits, <<0:size(16_000)>>)
+  assert opcode == atom.create("close")
+  assert bit_array.slice(payload, 0, 2) == Ok(<<1009:16>>)
+}
+
+pub fn size_over_the_largest_limit_test() {
+  assert send_large("rg_ws_huge", websocket.max_message_size(_, 0x100000000))
+    == text_frame("2000000")
+  assert send_large("rg_ws_huge_frame", fn(builder) {
+      builder
+      |> websocket.max_message_size(3_000_000)
+      |> websocket.max_frame_size(0x100000000)
+    })
+    == text_frame("2000000")
+}
+
+pub fn small_max_message_size_takes_a_ping_test() {
+  use listener, port <- serve("rg_ws_small", fn(_) {
+    websocket.new(
+      on_init: fn(_) { websocket.continue(Nil) },
+      handler: fn(state, _) { websocket.continue(state) },
+    )
+    |> websocket.max_message_size(10)
+    |> websocket.upgrade
+  })
+  let #(socket, _) = ws_connect(port, "/")
+  // The longest a ping may be.
+  let payload = <<0:size(1000)>>
+  ws_send(socket, atom.create("ping"), payload)
+  assert ws_recv(socket) == #(atom.create("pong"), payload)
+  // A message over its own limit is still refused.
+  send_text(socket, "over 10 bytes")
+  let #(opcode, reason) = ws_recv(socket)
+  assert opcode == atom.create("close")
+  assert bit_array.slice(reason, 0, 2) == Ok(<<1009:16>>)
+  ws_close(socket)
+  roadrunner_gleam.stop(listener)
+}
+
+/// What a session with `limits` answers to one frame of 2,000,000 bytes: its size.
+fn send_large(name, limits) {
+  send_binary(name, limits, <<0:size(16_000_000)>>)
+}
+
+/// What a session with `limits` answers to `data` in one frame: its size.
+fn send_binary(name, limits, data) {
+  use listener, port <- serve(name, fn(_) {
+    websocket.new(
+      on_init: fn(_) { websocket.continue(Nil) },
+      handler: fn(state, message) {
+        case message {
+          websocket.Binary(data) ->
+            websocket.continue(state)
+            |> websocket.send([
+              websocket.TextFrame(int.to_string(bit_array.byte_size(data))),
+            ])
+          _ -> websocket.continue(state)
+        }
+      },
+    )
+    |> limits
+    |> websocket.upgrade
+  })
+  let #(socket, _) = ws_connect(port, "/")
+  ws_send(socket, atom.create("binary"), data)
+  let answer = ws_recv(socket)
+  ws_close(socket)
+  roadrunner_gleam.stop(listener)
+  answer
 }
 
 pub fn idle_timeout_test() {

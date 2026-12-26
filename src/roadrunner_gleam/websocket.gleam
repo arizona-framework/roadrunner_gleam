@@ -34,6 +34,7 @@ import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Selector, type Subject}
 import gleam/http/response as http_response
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import roadrunner_gleam/response.{type Response}
@@ -178,12 +179,13 @@ pub fn compress(
   option(builder, "compress", dynamic.bool(compress))
 }
 
-/// The largest message, in bytes, the client may send.
+/// The largest message, in bytes, the client may send. A frame may be as
+/// large, unless `max_frame_size` says otherwise.
 pub fn max_message_size(
   builder: Builder(state, custom),
   bytes: Int,
 ) -> Builder(state, custom) {
-  option(builder, "max_message_size", dynamic.int(bytes))
+  option(builder, "max_message_size", size_limit(bytes))
 }
 
 /// The largest frame, in bytes, the client may send.
@@ -191,7 +193,7 @@ pub fn max_frame_size(
   builder: Builder(state, custom),
   bytes: Int,
 ) -> Builder(state, custom) {
-  option(builder, "max_frame_size", dynamic.int(bytes))
+  option(builder, "max_frame_size", size_limit(bytes))
 }
 
 /// Hibernate the session after this many milliseconds without messages,
@@ -238,6 +240,11 @@ fn option(
 ) -> Builder(state, custom) {
   let options = dict.insert(builder.options, atom.create(name), value)
   Builder(..builder, options:)
+}
+
+/// Roadrunner refuses an upgrade with a limit over 2^31 - 1.
+fn size_limit(bytes: Int) -> Dynamic {
+  dynamic.int(int.min(bytes, 0x7FFFFFFF))
 }
 
 /// The response that upgrades the request to the session. Headers set on
