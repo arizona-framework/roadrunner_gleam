@@ -1,4 +1,5 @@
 import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process
 import gleam/http
@@ -82,6 +83,34 @@ pub fn connection_info_test() {
   assert peer.port > 0
   assert local == request.ConnectionInfo(request.IpV4(127, 0, 0, 1), port)
 }
+
+pub fn connection_info_over_a_unix_socket_test() {
+  let path = "build/rg_unix_test.sock"
+  let builder =
+    roadrunner_gleam.new(fn(req) {
+      response.text(
+        string.inspect(#(
+          request.client_ip(req),
+          request.peer(req),
+          request.local_address(req),
+        )),
+      )
+    })
+    |> roadrunner_gleam.port(0)
+    |> roadrunner_gleam.name("rg_unix")
+    |> roadrunner_gleam.option("ip", unix_address(path))
+  let assert Ok(actor.Started(data: listener, ..)) =
+    roadrunner_gleam.start(builder)
+  let body = unix_get(path)
+  roadrunner_gleam.stop(listener)
+  assert body == "#(Error(Nil), Error(Nil), Error(Nil))"
+}
+
+@external(erlang, "roadrunner_gleam_test_ffi", "unix_get")
+fn unix_get(path: String) -> String
+
+@external(erlang, "roadrunner_gleam_test_ffi", "unix_address")
+fn unix_address(path: String) -> Dynamic
 
 pub fn ip_address_to_string_test() {
   assert request.ip_address_to_string(request.IpV4(10, 0, 0, 1)) == "10.0.0.1"

@@ -144,11 +144,12 @@ pub fn ip_address_to_string(ip_address: IpAddress) -> String
 pub fn client_ip(request: Request) -> Result(IpAddress, Nil)
 
 /// The address and port the connection comes from: the client, or the
-/// last proxy in front of it.
+/// last proxy in front of it. Fails over a Unix socket, which has neither.
 @external(erlang, "roadrunner_gleam_ffi", "peer")
 pub fn peer(request: Request) -> Result(ConnectionInfo, Nil)
 
-/// The address and port of this server that the connection reached.
+/// The address and port of this server that the connection reached. Fails
+/// over a Unix socket, which has neither.
 @external(erlang, "roadrunner_gleam_ffi", "local_address")
 pub fn local_address(request: Request) -> Result(ConnectionInfo, Nil)
 

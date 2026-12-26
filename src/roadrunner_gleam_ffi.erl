@@ -350,21 +350,25 @@ query_value(Value) -> Value.
 
 client_ip(Req) ->
     case roadrunner_req:client_ip(Req) of
-        undefined -> {error, nil};
-        Ip -> {ok, to_ip_address(Ip)}
+        Ip when is_tuple(Ip) -> {ok, to_ip_address(Ip)};
+        _None -> {error, nil}
     end.
 
 peer(Req) ->
     case roadrunner_req:peer(Req) of
-        {Ip, Port} -> {ok, {connection_info, to_ip_address(Ip), Port}};
-        undefined -> {error, nil}
+        undefined -> {error, nil};
+        Address -> connection_info(Address)
     end.
 
 local_address(Req) ->
     case roadrunner_req:sockname(Req) of
-        {ok, {Ip, Port}} -> {ok, {connection_info, to_ip_address(Ip), Port}};
+        {ok, Address} -> connection_info(Address);
         {error, _} -> {error, nil}
     end.
+
+%% A Unix socket has a path instead of an IP address and a port.
+connection_info({local, _Path}) -> {error, nil};
+connection_info({Ip, Port}) -> {ok, {connection_info, to_ip_address(Ip), Port}}.
 
 peer_certificate(Req) ->
     case roadrunner_req:peercert(Req) of
