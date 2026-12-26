@@ -91,7 +91,8 @@ to_response(Status, Headers, {chunked, Stream}) ->
         Send(~"", fin)
     end};
 to_response(_Status, Headers, {web_socket, {builder, OnInit, Handler, OnClose, Options}}) ->
-    {websocket, roadrunner_gleam_ws, {OnInit, Handler, OnClose}, Options#{headers => Headers}};
+    WsOptions = ws_options(Options),
+    {websocket, roadrunner_gleam_ws, {OnInit, Handler, OnClose}, WsOptions#{headers => Headers}};
 to_response(Status, Headers, {push, {builder, OnInit, Handler, OnDisconnect}}) ->
     %% Made here, in the process that runs the loop, so the messages sent
     %% to the subject reach `handle_info/3`.
@@ -99,6 +100,16 @@ to_response(Status, Headers, {push, {builder, OnInit, Handler, OnDisconnect}}) -
     Base = 'gleam@erlang@process':select('gleam@erlang@process':new_selector(), Subject),
     Loop = #push{handler = Handler, on_disconnect = OnDisconnect, base = Base, selector = Base},
     {loop, Status, Headers, after_init(OnInit(Subject), Loop)}.
+
+%% A message sent in one frame has to pass both limits, so the message's
+%% alone sets the frame's too. The frame's counts for control frames, so it
+%% stays large enough for the longest of those (RFC 6455 §5.5).
+ws_options(#{max_frame_size := _} = Options) ->
+    Options;
+ws_options(#{max_message_size := Size} = Options) ->
+    Options#{max_frame_size => max(Size, 125)};
+ws_options(Options) ->
+    Options.
 
 %% Nothing can be pushed before the headers go out, so what `on_init` sends,
 %% or its stop, waits in `pending` and goes out before the first message

@@ -212,6 +212,34 @@ pub fn max_frame_size_wins_test() {
 pub fn size_over_the_largest_limit_test() {
   assert send_large("rg_ws_huge", websocket.max_message_size(_, 0x100000000))
     == text_frame("2000000")
+  assert send_large("rg_ws_huge_frame", fn(builder) {
+      builder
+      |> websocket.max_message_size(3_000_000)
+      |> websocket.max_frame_size(0x100000000)
+    })
+    == text_frame("2000000")
+}
+
+pub fn small_max_message_size_takes_a_ping_test() {
+  use listener, port <- serve("rg_ws_small", fn(_) {
+    websocket.new(
+      on_init: fn(_) { websocket.continue(Nil) },
+      handler: fn(state, _) { websocket.continue(state) },
+    )
+    |> websocket.max_message_size(10)
+    |> websocket.upgrade
+  })
+  let #(socket, _) = ws_connect(port, "/")
+  let payload = <<"a ping of over 10 bytes">>
+  ws_send(socket, atom.create("ping"), payload)
+  assert ws_recv(socket) == #(atom.create("pong"), payload)
+  // A message over its own limit is still refused.
+  send_text(socket, "over 10 bytes")
+  let #(opcode, reason) = ws_recv(socket)
+  assert opcode == atom.create("close")
+  assert bit_array.slice(reason, 0, 2) == Ok(<<1009:16>>)
+  ws_close(socket)
+  roadrunner_gleam.stop(listener)
 }
 
 /// What a session with `limits` answers to one frame of 2,000,000 bytes: its size.

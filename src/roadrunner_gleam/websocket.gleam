@@ -247,20 +247,6 @@ fn size_limit(bytes: Int) -> Dynamic {
   dynamic.int(int.min(bytes, 0x7FFFFFFF))
 }
 
-/// A message sent in one frame has to pass both limits, so the message's
-/// limit alone sets the frame's too.
-fn with_frame_limit(builder: Builder(state, custom)) -> Builder(state, custom) {
-  let frame = atom.create("max_frame_size")
-  case
-    dict.has_key(builder.options, frame),
-    dict.get(builder.options, atom.create("max_message_size"))
-  {
-    False, Ok(bytes) ->
-      Builder(..builder, options: dict.insert(builder.options, frame, bytes))
-    _, _ -> builder
-  }
-}
-
 /// The response that upgrades the request to the session. Headers set on
 /// it with `gleam/http/response.set_header` go on the `101 Switching Protocols`
 /// response, such as a `set-cookie`.
@@ -268,7 +254,7 @@ pub fn upgrade(builder: Builder(state, custom)) -> Response {
   http_response.Response(
     status: 101,
     headers: [],
-    body: response.WebSocket(to_upgrade(with_frame_limit(builder))),
+    body: response.WebSocket(to_upgrade(builder)),
   )
 }
 
