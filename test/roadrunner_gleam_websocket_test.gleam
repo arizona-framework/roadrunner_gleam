@@ -144,6 +144,34 @@ pub fn custom_message_test() {
   roadrunner_gleam.stop(listener)
 }
 
+pub fn on_close_without_a_code_test() {
+  assert client_close("rg_ws_on_close_no_code", <<>>) == Ok(websocket.Remote)
+}
+
+pub fn on_close_with_a_reason_test() {
+  assert client_close("rg_ws_on_close_reason", <<4000:16, "bye">>)
+    == Ok(websocket.Remote)
+}
+
+/// The reason `on_close` gets when the client sends a close frame with `payload`.
+fn client_close(name, payload) {
+  let self = process.new_subject()
+  use listener, port <- serve(name, fn(_) {
+    websocket.new(
+      on_init: fn(_) { websocket.continue(Nil) },
+      handler: fn(state, _) { websocket.continue(state) },
+    )
+    |> websocket.on_close(fn(_, reason) { process.send(self, reason) })
+    |> websocket.upgrade
+  })
+  let #(socket, _) = ws_connect(port, "/")
+  ws_send(socket, atom.create("close"), payload)
+  let reason = process.receive(self, 1000)
+  ws_close(socket)
+  roadrunner_gleam.stop(listener)
+  reason
+}
+
 pub fn on_close_test() {
   let self = process.new_subject()
   use listener, port <- serve("rg_ws_on_close", fn(_) {
