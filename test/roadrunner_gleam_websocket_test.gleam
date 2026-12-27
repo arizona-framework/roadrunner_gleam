@@ -325,6 +325,35 @@ pub fn draining_test() {
   assert process.receive(drained, 5000) == Ok(Ok(Nil))
 }
 
+pub fn stop_tells_open_sessions_test() {
+  let self = process.new_subject()
+  use listener, port <- serve("rg_ws_stop", fn(_) {
+    websocket.new(
+      on_init: fn(_) { websocket.continue(Nil) },
+      handler: fn(state, message) {
+        case message {
+          websocket.Draining(remaining) -> {
+            process.send(self, remaining)
+            websocket.continue(state)
+          }
+          websocket.Text(text) ->
+            websocket.continue(state)
+            |> websocket.send([websocket.TextFrame(text)])
+          _ -> websocket.continue(state)
+        }
+      },
+    )
+    |> websocket.upgrade
+  })
+  let #(socket, _) = ws_connect(port, "/")
+  roadrunner_gleam.stop(listener)
+  assert process.receive(self, 1000) == Ok(0)
+  // The handler ignored it, so the session runs on.
+  send_text(socket, "still here")
+  assert ws_recv(socket) == text_frame("still here")
+  ws_close(socket)
+}
+
 pub fn selector_test() {
   use listener, port <- serve("rg_ws_selector", fn(_) {
     websocket.new(

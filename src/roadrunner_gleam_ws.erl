@@ -79,7 +79,7 @@ frame({ping_frame, Data}) -> error({ping_payload_too_large, byte_size(Data)}).
 
 close_reason(normal) -> normal;
 close_reason(remote) -> remote;
-%% From Roadrunner 0.17, a close frame that carries a code gives it and its reason.
+%% A close frame that carries a code gives it and its reason.
 close_reason({remote, _Code, _Reason}) -> remote;
 close_reason(shutdown) -> shutdown;
 close_reason(timeout) -> timeout;

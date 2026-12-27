@@ -204,8 +204,12 @@ pub fn listener_quic_port(listener: Listener) -> Result(Int, Nil) {
 }
 
 /// Stop the listener and close its port, without waiting for open
-/// connections. Stopping a listener already stopped does nothing. A
-/// supervised listener is started again by its supervisor.
+/// connections. They finish the requests they are on and close; WebSocket
+/// sessions and pushes get `Draining` with nothing remaining, and those that
+/// ignore it run on. HTTP/3 connections close at once instead, cutting the
+/// requests they are on. Use `drain` to let requests finish and be sure all
+/// are gone. Stopping a listener already stopped does nothing. A supervised
+/// listener is started again by its supervisor.
 pub fn stop(listener: Listener) -> Nil {
   ffi_stop(listener.name)
 }

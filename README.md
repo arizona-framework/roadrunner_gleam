@@ -83,7 +83,7 @@ Any other Roadrunner listener option, such as `max_content_length` or
 - Requests are read in place, at the same cost as an Erlang handler
 - Request bodies read before the handler, or on demand in pieces so large
   uploads never sit in memory whole
-- Responses: complete, chunked and files sent by the kernel
+- Responses: complete, chunked and files, which never sit in memory whole
 - `content-length` set for you on complete and file responses
 - Response compression with `gzip` or `deflate` (`roadrunner_gleam.compress`)
 - A heap floor, on by default: a connection keeps the heap its last

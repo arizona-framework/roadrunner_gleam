@@ -17,7 +17,8 @@ pub type Body {
   /// A complete body. `content-length` is set from its size unless the
   /// headers already have one.
   Bytes(BytesTree)
-  /// `length` bytes of a file, starting at `offset`, sent by the kernel
+  /// `length` bytes of a file, starting at `offset`, never read into memory
+  /// whole. Over plain HTTP/1.1 the kernel sends more than 16 KB itself,
   /// without copying them into the BEAM. `content-length` is set to
   /// `length` unless the headers already have one. Set `content-type`
   /// yourself. A range that runs past the end of the file, or a negative
