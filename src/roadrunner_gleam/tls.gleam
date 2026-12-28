@@ -49,11 +49,13 @@ pub fn http3(tls: Tls) -> Tls {
   Tls(..tls, http3: True)
 }
 
-/// Ask clients for a certificate signed by one of the certificate
-/// authorities in the PEM file `cacertfile`, and read it with
-/// `request.peer_certificate`. A client that sends any other certificate is
-/// refused, `Optional` or `Required`. Erlang caches the file, so when you
-/// replace it the new one is not used at once.
+/// Ask clients for a certificate that leads to one of the root certificate
+/// authorities in the PEM file `cacertfile`, directly or through
+/// intermediates, and read it with `request.peer_certificate`. An
+/// intermediate in the file counts only with its root there too. A client
+/// that sends any other certificate is refused, `Optional` or `Required`.
+/// Erlang caches the file, so a new one in its place can take a few minutes
+/// to be used.
 ///
 /// HTTP/3 cannot ask for certificates. With `Optional`, its requests never
 /// have one, even from a client that sent one before: clients move to HTTP/3

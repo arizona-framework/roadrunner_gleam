@@ -168,9 +168,11 @@ pub fn no_heap_floor(builder: Builder) -> Builder {
 /// Set any other roadrunner listener option, such as `max_content_length`
 /// or `keep_alive_timeout`. See `roadrunner_listener:opts()` in
 /// roadrunner's docs for the full list. It overrides what the functions
-/// above set, except `routes`, which carries the handler. `"tls"` replaces
-/// every TLS setting, so with the `tls` function as well `start` returns an
-/// error, rather than drop a certificate asked of clients.
+/// above set, except `routes`, which carries the handler. The
+/// functions for request bodies and the heap floor set options themselves:
+/// there, the last call wins. `"tls"` replaces every TLS setting, so with the
+/// `tls` function as well `start` returns an error, rather than drop a
+/// certificate asked of clients.
 pub fn option(builder: Builder, name: String, value: Dynamic) -> Builder {
   let options = dict.insert(builder.options, atom.create(name), value)
   Builder(..builder, options:)
