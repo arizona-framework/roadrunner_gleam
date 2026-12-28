@@ -49,7 +49,9 @@ pub type Message(custom) {
   /// `with_selector`.
   Custom(custom)
   /// The listener is draining: close the session within `remaining`
-  /// milliseconds, or it is closed for you.
+  /// milliseconds, or it is closed for you. A listener that stops without a
+  /// drain says so too, with nothing `remaining`, but closes no session: one
+  /// whose handler ignores it runs on.
   Draining(remaining: Int)
 }
 
@@ -78,7 +80,7 @@ pub type CloseReason {
   Normal
   /// The client sent a close frame.
   Remote
-  /// The handler closed it while the listener drained.
+  /// The handler closed it while the listener drained or stopped.
   Shutdown
   /// The client sent nothing for the session's `idle_timeout`.
   Timeout

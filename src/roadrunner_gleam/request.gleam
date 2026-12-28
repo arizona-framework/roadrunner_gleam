@@ -87,7 +87,8 @@ pub fn body(request: Request) -> BitArray
 pub type ReadError {
   /// The body is larger than the listener's `max_content_length`.
   BodyTooLarge
-  /// The client went away or sent a malformed body.
+  /// The client went away or sent a malformed body, or the body was read
+  /// already: read on from the request the last read returned.
   ReadFailed(String)
 }
 

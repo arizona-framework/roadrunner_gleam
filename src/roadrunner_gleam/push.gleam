@@ -44,7 +44,9 @@ pub type Message(custom) {
   /// `with_selector`.
   Custom(custom)
   /// The listener is draining: stop within `remaining` milliseconds, or
-  /// the response is closed for you.
+  /// the response is closed for you. A listener that stops without a drain
+  /// says so too, with nothing `remaining`, but closes no response: one
+  /// whose handler ignores it runs on, except over HTTP/3.
   Draining(remaining: Int)
 }
 
