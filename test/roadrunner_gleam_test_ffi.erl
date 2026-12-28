@@ -2,7 +2,7 @@
 -export([request/4, silence_logger/0, write_cert/1, tls_get/1, alpn/1]).
 -export([ws_connect/2, ws_send/3, ws_recv/1, ws_close/1, open_get/2, raw_request/2]).
 -export([unix_get/1, unix_address/1, curl/1, h3_request/4, ws_closed/1]).
--export([try_curl/1, write_client_certs/1]).
+-export([try_curl/1, write_client_certs/1, server_options/2]).
 -export([min_heap_size/0, default_min_heap_size/0, rounded_heap_size/1, alloc/0]).
 
 %% A test certificate chain and key written as PEM files under `Dir`.
@@ -54,6 +54,10 @@ write_client_certs(Dir) ->
         Write(~"client.pem", [{'Certificate', Get(cert, Client)}]),
         Write(~"client_key.pem", [Get(key, Client)])
     }.
+
+%% The `ssl` options for a server's certificate, as `option` takes them.
+server_options(CertFile, KeyFile) ->
+    [{certfile, CertFile}, {keyfile, KeyFile}].
 
 %% An HTTPS GET that skips certificate checks, returning the body.
 tls_get(Url) ->

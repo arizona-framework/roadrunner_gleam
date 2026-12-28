@@ -90,6 +90,9 @@ tls.new(certfile: "cert.pem", keyfile: "key.pem")
 |> tls.client_certificate(tls.Required, cacertfile: "clients.pem")
 ```
 
+HTTP/3 cannot ask for certificates, so leave `tls.http3` out when you need
+them.
+
 Any other Roadrunner listener option, such as `max_content_length` or
 `keep_alive_timeout`, can be set with `roadrunner_gleam.option`.
 

@@ -52,11 +52,14 @@ pub fn http3(tls: Tls) -> Tls {
 /// Ask clients for a certificate signed by one of the certificate
 /// authorities in the PEM file `cacertfile`, and read it with
 /// `request.peer_certificate`. A client that sends any other certificate is
-/// refused, `Optional` or `Required`.
+/// refused, `Optional` or `Required`. Erlang caches the file, so when you
+/// replace it the new one is not used at once.
 ///
 /// HTTP/3 cannot ask for certificates. With `Optional`, its requests never
-/// have one. With `Required`, a listener that also has `http3` returns an
-/// error from `start`: serve HTTP/3 on a listener of its own.
+/// have one, even from a client that sent one before: clients move to HTTP/3
+/// by themselves after a first response, so leave `http3` out when handlers
+/// need the certificate. With `Required`, a listener that also has `http3`
+/// returns an error from `start`.
 pub fn client_certificate(
   tls: Tls,
   client_certificate: ClientCertificate,

@@ -49,8 +49,8 @@ pub opaque type Builder {
   )
 }
 
-/// The protocols a listener serves over TCP. HTTP/3 runs over UDP and is
-/// added with `tls.http3`.
+/// The protocols a listener serves over TCP, and no others. HTTP/3 runs over
+/// UDP and is added with `tls.http3`.
 pub type Protocols {
   /// HTTP/1.1. With `tls`, a client that speaks only HTTP/2 is refused.
   Http1Only
@@ -168,7 +168,9 @@ pub fn no_heap_floor(builder: Builder) -> Builder {
 /// Set any other roadrunner listener option, such as `max_content_length`
 /// or `keep_alive_timeout`. See `roadrunner_listener:opts()` in
 /// roadrunner's docs for the full list. It overrides what the functions
-/// above set, except `routes`, which carries the handler.
+/// above set, except `routes`, which carries the handler. `"tls"` replaces
+/// every TLS setting, so with the `tls` function as well `start` returns an
+/// error, rather than drop a certificate asked of clients.
 pub fn option(builder: Builder, name: String, value: Dynamic) -> Builder {
   let options = dict.insert(builder.options, atom.create(name), value)
   Builder(..builder, options:)
@@ -242,7 +244,7 @@ fn listener_name(builder: Builder) -> Atom {
 
 fn listener_options(builder: Builder) -> Result(Dict(Atom, Dynamic), String) {
   use ip <- try_ip(builder.ip)
-  use tls <- try_tls(builder.tls)
+  use tls <- try_tls(builder)
   let ip = case ip {
     Some(ip) -> [#("ip", ip)]
     None -> []
@@ -290,12 +292,13 @@ fn try_ip(
 }
 
 fn try_tls(
-  tls: Option(Tls),
+  builder: Builder,
   next: fn(Option(Dynamic)) -> Result(a, String),
 ) -> Result(a, String) {
-  case tls {
-    None -> next(None)
-    Some(tls) ->
+  case builder.tls, dict.has_key(builder.options, atom.create("tls")) {
+    None, _ -> next(None)
+    Some(_), True -> Error("tls is set twice, with tls and with option")
+    Some(tls), False ->
       case tls.to_options(tls) {
         Ok(options) -> next(Some(options))
         Error(reason) -> Error(reason)

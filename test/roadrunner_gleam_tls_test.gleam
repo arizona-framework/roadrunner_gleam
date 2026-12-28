@@ -2,6 +2,8 @@
 //// certificates.
 
 import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -107,6 +109,9 @@ const h2 = ["--http2"]
 
 const h2c = ["--http2-prior-knowledge"]
 
+// HTTP/1.1 from a TLS client that doesn't say which protocols it speaks.
+const no_alpn = ["--http1.1", "--no-alpn"]
+
 pub fn plain_defaults_to_http1_test() {
   use port, quic_port <- serve(builder("rg_plain"))
   assert get("http", port, h1) == Ok("Http11")
@@ -149,6 +154,7 @@ pub fn tls_defaults_to_http1_and_http2_test() {
     |> roadrunner_gleam.tls(server_tls("rg_tls_default")),
   )
   assert get("https", port, h1) == Ok("Http11")
+  assert get("https", port, no_alpn) == Ok("Http11")
   assert get("https", port, h2) == Ok("Http2")
   assert quic_port == Error(Nil)
 }
@@ -171,6 +177,7 @@ pub fn tls_http2_only_test() {
   )
   assert get("https", port, h2) == Ok("Http2")
   let assert Error(_) = get("https", port, h1)
+  let assert Error(_) = get("https", port, no_alpn)
 }
 
 pub fn tls_http1_and_http2_test() {
@@ -292,7 +299,10 @@ pub fn client_certificate_required_test() {
     tls.Required,
   ))
   assert get("https", port, client_args(certs)) == Ok("Http2 certificate")
+  assert get("https", port, list.append(h1, client_args(certs)))
+    == Ok("Http11 certificate")
   let assert Error(_) = get("https", port, [])
+  let assert Error(_) = get("https", port, h1)
   let assert Error(_) = get("https", port, untrusted_args(certs))
 }
 
@@ -322,3 +332,58 @@ pub fn client_certificate_required_with_http3_test() {
     )
     |> roadrunner_gleam.start
 }
+
+// --- option ---------------------------------------------------------
+
+pub fn protocols_option_overrides_test() {
+  use port, quic_port <- serve(
+    builder("rg_option_protocols")
+    |> roadrunner_gleam.option(
+      "protocols",
+      dynamic.list([atom.to_dynamic(atom.create("http1"))]),
+    )
+    |> roadrunner_gleam.protocols(roadrunner_gleam.Http2Only)
+    |> roadrunner_gleam.tls(server_tls("rg_option_protocols") |> tls.http3),
+  )
+  assert get("https", port, h2) == Ok("Http11")
+  assert quic_port == Error(Nil)
+}
+
+pub fn tls_option_alone_test() {
+  let certs = certs("rg_option_tls")
+  use port, _ <- serve(
+    builder("rg_option_tls")
+    |> roadrunner_gleam.option(
+      "tls",
+      server_options(certs.certfile, certs.keyfile),
+    ),
+  )
+  assert get("https", port, h1) == Ok("Http11")
+}
+
+// The option replaces every TLS setting, so it would drop the certificate
+// asked of clients: refused, whichever comes last.
+pub fn tls_option_beside_tls_test() {
+  let certs = certs("rg_option_tls_twice")
+  let options = server_options(certs.certfile, certs.keyfile)
+  let required =
+    tls.new(certfile: certs.certfile, keyfile: certs.keyfile)
+    |> tls.client_certificate(tls.Required, cacertfile: certs.cacertfile)
+  let assert Error(actor.InitFailed(
+    "tls is set twice, with tls and with option",
+  )) =
+    builder("rg_option_tls_last")
+    |> roadrunner_gleam.tls(required)
+    |> roadrunner_gleam.option("tls", options)
+    |> roadrunner_gleam.start
+  let assert Error(actor.InitFailed(
+    "tls is set twice, with tls and with option",
+  )) =
+    builder("rg_option_tls_first")
+    |> roadrunner_gleam.option("tls", options)
+    |> roadrunner_gleam.tls(required)
+    |> roadrunner_gleam.start
+}
+
+@external(erlang, "roadrunner_gleam_test_ffi", "server_options")
+fn server_options(certfile: String, keyfile: String) -> Dynamic
