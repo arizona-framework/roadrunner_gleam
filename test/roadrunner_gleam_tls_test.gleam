@@ -52,10 +52,11 @@ fn server_tls(name: String) -> Tls {
   tls.new(certfile: certs.certfile, keyfile: certs.keyfile)
 }
 
-/// The response to a GET, or curl's exit status when the listener refuses it.
+/// The response to a GET, or curl's exit status when the listener refuses it:
+/// 22 when it says so with an HTTP error.
 fn get(scheme: String, port: Int, args: List(String)) -> Result(String, Int) {
   let url = scheme <> "://127.0.0.1:" <> int.to_string(port)
-  case try_curl(list.append(["-s", "-k", ..args], [url])) {
+  case try_curl(list.append(["-s", "-k", "--fail", ..args], [url])) {
     Ok(body) -> {
       let assert Ok(body) = bit_array.to_string(body)
       Ok(body)
@@ -221,6 +222,7 @@ pub fn http3_beside_http2_only_test() {
   let assert Ok(quic_port) = quic_port
   assert get("https", port, h2) == Ok("Http2")
   let assert Error(_) = get("https", port, h1)
+  assert get("https", port, no_alpn) == Error(22)
   assert get_h3(quic_port) == "Http3"
 }
 
