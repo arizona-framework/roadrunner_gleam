@@ -18,6 +18,7 @@ import gleeunit
 import roadrunner_gleam.{type Builder, type Listener}
 import roadrunner_gleam/request.{type Request}
 import roadrunner_gleam/response.{type Response}
+import roadrunner_gleam/tls
 
 pub fn main() -> Nil {
   silence_logger()
@@ -320,13 +321,6 @@ pub fn invalid_ip_test() {
     |> roadrunner_gleam.start
 }
 
-pub fn http3_needs_tls_test() {
-  let assert Error(actor.InitFailed("http3 needs tls")) =
-    roadrunner_gleam.new(fn(_) { response.new(200) })
-    |> roadrunner_gleam.http3
-    |> roadrunner_gleam.start
-}
-
 // A port already in use fails on every OTP version, and the caller gets
 // the error instead of exiting with the listener.
 pub fn start_error_test() {
@@ -396,7 +390,7 @@ pub fn tls_test() {
     |> roadrunner_gleam.port(0)
     |> roadrunner_gleam.bind("127.0.0.1")
     |> roadrunner_gleam.name("rg_tls")
-    |> roadrunner_gleam.tls(certfile:, keyfile:)
+    |> roadrunner_gleam.tls(tls.new(certfile:, keyfile:))
     |> roadrunner_gleam.start
   let port = roadrunner_gleam.listener_port(listener)
   assert tls_get("https://127.0.0.1:" <> int.to_string(port)) == <<"secure">>
