@@ -337,13 +337,18 @@ pub fn client_certificate_required_with_http3_test() {
 
 // --- option ---------------------------------------------------------
 
+const with_http3 = ["http1", "http2", "http3"]
+
+fn protocols_option(names: List(String)) -> Dynamic {
+  names
+  |> list.map(fn(name) { atom.to_dynamic(atom.create(name)) })
+  |> dynamic.list
+}
+
 pub fn protocols_option_overrides_test() {
   use port, quic_port <- serve(
     builder("rg_option_protocols")
-    |> roadrunner_gleam.option(
-      "protocols",
-      dynamic.list([atom.to_dynamic(atom.create("http1"))]),
-    )
+    |> roadrunner_gleam.option("protocols", protocols_option(["http1"]))
     |> roadrunner_gleam.protocols(roadrunner_gleam.Http2Only)
     |> roadrunner_gleam.tls(server_tls("rg_option_protocols") |> tls.http3),
   )
@@ -353,7 +358,7 @@ pub fn protocols_option_overrides_test() {
 
 pub fn tls_option_alone_test() {
   let certs = certs("rg_option_tls")
-  use port, _ <- serve(
+  use port, quic_port <- serve(
     builder("rg_option_tls")
     |> roadrunner_gleam.option(
       "tls",
@@ -361,6 +366,46 @@ pub fn tls_option_alone_test() {
     ),
   )
   assert get("https", port, h1) == Ok("Http11")
+  assert get("https", port, h2) == Ok("Http2")
+  assert quic_port == Error(Nil)
+}
+
+pub fn tls_option_with_protocols_test() {
+  let certs = certs("rg_option_tls_h1")
+  use port, _ <- serve(
+    builder("rg_option_tls_h1")
+    |> roadrunner_gleam.option(
+      "tls",
+      server_options(certs.certfile, certs.keyfile),
+    )
+    |> roadrunner_gleam.protocols(roadrunner_gleam.Http1Only),
+  )
+  assert get("https", port, h2) == Ok("Http11")
+}
+
+pub fn tls_option_with_http3_test() {
+  let certs = certs("rg_option_tls_h3")
+  use port, quic_port <- serve(
+    builder("rg_option_tls_h3")
+    |> roadrunner_gleam.option(
+      "tls",
+      server_options(certs.certfile, certs.keyfile),
+    )
+    |> roadrunner_gleam.option("protocols", protocols_option(with_http3)),
+  )
+  let assert Ok(quic_port) = quic_port
+  assert get("https", port, h2) == Ok("Http2")
+  assert get_h3(quic_port) == "Http3"
+}
+
+// The compiler refuses HTTP/3 without TLS on the builder. Through `option`,
+// which takes anything, the start does.
+pub fn http3_option_needs_tls_test() {
+  let assert Error(actor.InitFailed(reason)) =
+    builder("rg_option_h3_plain")
+    |> roadrunner_gleam.option("protocols", protocols_option(with_http3))
+    |> roadrunner_gleam.start
+  assert string.contains(reason, "http3_requires_tls")
 }
 
 // The option replaces every TLS setting, so it would drop the certificate

@@ -103,7 +103,7 @@ pub fn name(builder: Builder, name: String) -> Builder {
 }
 
 /// The protocols to serve over TCP. Defaults to `Http1Only`, and to
-/// `Http1AndHttp2` with `tls`.
+/// `Http1AndHttp2` with TLS, set with `tls` or with `option("tls", ..)`.
 pub fn protocols(builder: Builder, protocols: Protocols) -> Builder {
   Builder(..builder, protocols: Some(protocols))
 }
@@ -168,11 +168,16 @@ pub fn no_heap_floor(builder: Builder) -> Builder {
 /// Set any other roadrunner listener option, such as `max_content_length`
 /// or `keep_alive_timeout`. See `roadrunner_listener:opts()` in
 /// roadrunner's docs for the full list. It overrides what the functions
-/// above set, except `routes`, which carries the handler. The
-/// functions for request bodies and the heap floor set options themselves:
-/// there, the last call wins. `"tls"` replaces every TLS setting, so with the
-/// `tls` function as well `start` returns an error, rather than drop a
-/// certificate asked of clients.
+/// above set, except `routes`, which carries the handler. The functions for
+/// request bodies and the heap floor set options themselves: there, the last
+/// call wins.
+///
+/// `"tls"` takes any `ssl` option, such as the password of a key. It replaces
+/// every TLS setting, so with the `tls` function as well `start` returns an
+/// error, rather than drop a certificate asked of clients. The listener
+/// serves HTTP/1.1 and HTTP/2 then, as with `tls`. For HTTP/3 too, set
+/// `"protocols"` to `http1`, `http2` and `http3`. Without TLS, `http3` there
+/// is an error from `start`.
 pub fn option(builder: Builder, name: String, value: Dynamic) -> Builder {
   let options = dict.insert(builder.options, atom.create(name), value)
   Builder(..builder, options:)
@@ -297,7 +302,7 @@ fn try_tls(
   builder: Builder,
   next: fn(Option(Dynamic)) -> Result(a, String),
 ) -> Result(a, String) {
-  case builder.tls, dict.has_key(builder.options, atom.create("tls")) {
+  case builder.tls, has_tls_option(builder) {
     None, _ -> next(None)
     Some(_), True -> Error("tls is set twice, with tls and with option")
     Some(tls), False ->
@@ -309,15 +314,20 @@ fn try_tls(
 }
 
 fn protocol_names(builder: Builder) -> List(String) {
-  let tcp = case builder.protocols, builder.tls {
-    Some(Http1Only), _ | None, None -> ["http1"]
+  let has_tls = option.is_some(builder.tls) || has_tls_option(builder)
+  let tcp = case builder.protocols, has_tls {
+    Some(Http1Only), _ | None, False -> ["http1"]
     Some(Http2Only), _ -> ["http2"]
-    Some(Http1AndHttp2), _ | None, Some(_) -> ["http1", "http2"]
+    Some(Http1AndHttp2), _ | None, True -> ["http1", "http2"]
   }
   case option.map(builder.tls, tls.has_http3) {
     Some(True) -> list.append(tcp, ["http3"])
     Some(False) | None -> tcp
   }
+}
+
+fn has_tls_option(builder: Builder) -> Bool {
+  dict.has_key(builder.options, atom.create("tls"))
 }
 
 fn atom_dynamic(name: String) -> Dynamic {
