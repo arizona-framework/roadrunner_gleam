@@ -37,8 +37,8 @@ pub fn method(request: Request) -> Method {
 @external(erlang, "roadrunner_req", "method")
 fn raw_method(request: Request) -> String
 
-/// The request path, without the query string.
-@external(erlang, "roadrunner_req", "path")
+/// The request path as the client sent it, without the query string.
+@external(erlang, "roadrunner_req", "raw_path")
 pub fn path(request: Request) -> String
 
 /// The path split into its segments, handy for routing with pattern

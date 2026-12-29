@@ -141,6 +141,16 @@ pub fn no_compress_by_default_test() {
 
 // --- from_http ------------------------------------------------------
 
+pub fn path_is_as_sent_test() {
+  let req =
+    http_request.new()
+    |> http_request.set_path("//%61/./b/")
+    |> http_request.set_body(<<>>)
+    |> request.from_http
+  assert request.path(req) == "//%61/./b/"
+  assert request.path_segments(req) == ["%61", "b"]
+}
+
 pub fn from_http_test() {
   let req =
     http_request.new()
