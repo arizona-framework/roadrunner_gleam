@@ -2,6 +2,7 @@
 -export([request/4, silence_logger/0, write_cert/1, tls_get/1, alpn/1]).
 -export([ws_connect/2, ws_send/3, ws_recv/1, ws_close/1, open_get/2, raw_request/2]).
 -export([unix_get/1, unix_address/1, curl/1, h3_request/4, ws_closed/1]).
+-export([try_curl/1, write_client_certs/1, server_options/2]).
 -export([min_heap_size/0, default_min_heap_size/0, rounded_heap_size/1, alloc/0]).
 
 %% A test certificate chain and key written as PEM files under `Dir`.
@@ -24,6 +25,39 @@ write_cert(Dir) ->
     ),
     ok = file:write_file(KeyFile, public_key:pem_encode([{KeyType, KeyDer, not_encrypted}])),
     {CertFile, KeyFile}.
+
+%% PEM files under `Dir` for client certificates: the server's certificate and
+%% key, the authority that signs clients, and a client's certificate and key.
+%% `ssl` caches PEM files by path, so each listener needs a `Dir` of its own.
+write_client_certs(Dir) ->
+    Key = fun() -> [{key, public_key:generate_key({namedCurve, secp256r1})}, {digest, sha256}] end,
+    #{server_config := Server, client_config := Client} = public_key:pkix_test_data(#{
+        server_chain => #{root => Key(), peer => Key()},
+        client_chain => #{root => Key(), peer => Key()}
+    }),
+    ok = filelib:ensure_path(Dir),
+    Write = fun(Name, Entries) ->
+        File = filename:join(Dir, Name),
+        ok = file:write_file(
+            File, public_key:pem_encode([{Type, Der, not_encrypted} || {Type, Der} <- Entries])
+        ),
+        File
+    end,
+    Get = fun proplists:get_value/2,
+    {
+        Write(~"cert.pem", [{'Certificate', Get(cert, Server)}]),
+        Write(~"key.pem", [Get(key, Server)]),
+        Write(~"clients.pem", [
+            {'Certificate', Ca}
+         || Ca <- Get(cacerts, Server), public_key:pkix_is_issuer(Get(cert, Client), Ca)
+        ]),
+        Write(~"client.pem", [{'Certificate', Get(cert, Client)}]),
+        Write(~"client_key.pem", [Get(key, Client)])
+    }.
+
+%% The `ssl` options for a server's certificate, as `option` takes them.
+server_options(CertFile, KeyFile) ->
+    [{certfile, CertFile}, {keyfile, KeyFile}].
 
 %% An HTTPS GET that skips certificate checks, returning the body.
 tls_get(Url) ->
@@ -201,6 +235,14 @@ collect_curl(Port, Acc, Timeout) ->
         {Port, {exit_status, 0}} -> Acc;
         {Port, {exit_status, Status}} -> error({curl_failed, Status, Acc})
     after Timeout -> error({curl_timeout, Acc})
+    end.
+
+%% `curl/1` for a request that may be refused: curl's exit status then.
+try_curl(Args) ->
+    try
+        {ok, curl(Args)}
+    catch
+        error:{curl_failed, Status, _Output} -> {error, Status}
     end.
 
 %% The quiche client roadrunner's HTTP/3 interop job runs, pinned by digest.

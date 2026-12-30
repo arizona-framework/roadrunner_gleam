@@ -62,16 +62,40 @@ To run the listener under a `gleam/otp` supervisor, add
 ## TLS, HTTP/2 and HTTP/3
 
 ```gleam
+import roadrunner_gleam
+import roadrunner_gleam/tls
+
 roadrunner_gleam.new(handle)
 |> roadrunner_gleam.port(8443)
-|> roadrunner_gleam.tls(certfile: "cert.pem", keyfile: "key.pem")
-|> roadrunner_gleam.http3
+|> roadrunner_gleam.tls(
+  tls.new(certfile: "cert.pem", keyfile: "key.pem") |> tls.http3,
+)
 |> roadrunner_gleam.start
 ```
 
-A TLS listener serves HTTP/1.1 and HTTP/2 on the TCP port. `http3` also
-serves HTTP/3 over QUIC on the UDP port with the same number, or, with
-port `0`, on a UDP port of its own that `listener_quic_port` returns.
+The module `roadrunner_gleam/tls` builds the settings, and
+`roadrunner_gleam.tls` gives them to the listener. A TLS listener serves
+HTTP/1.1 and HTTP/2 on the TCP port. `tls.http3` also serves HTTP/3 over QUIC
+on the UDP port with the same number, or, with port `0`, on a UDP port of its
+own that `listener_quic_port` returns.
+
+`roadrunner_gleam.protocols` picks the TCP protocols, such as HTTP/2 without
+TLS beside HTTP/1.1:
+
+```gleam
+|> roadrunner_gleam.protocols(roadrunner_gleam.Http1AndHttp2)
+```
+
+`tls.client_certificate` asks clients for a certificate, which
+`request.peer_certificate` returns:
+
+```gleam
+tls.new(certfile: "cert.pem", keyfile: "key.pem")
+|> tls.client_certificate(tls.Required, cacertfile: "clients.pem")
+```
+
+HTTP/3 cannot ask for certificates, so leave `tls.http3` out when you need
+them.
 
 Any other Roadrunner listener option, such as `max_content_length` or
 `keep_alive_timeout`, can be set with `roadrunner_gleam.option`.

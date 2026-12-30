@@ -33,6 +33,7 @@ import gleam/otp/actor
 import gleam/otp/supervision
 import roadrunner_gleam/request.{type Request}
 import roadrunner_gleam/response.{type Response}
+import roadrunner_gleam/tls.{type Tls}
 
 /// How to run a listener, built with `new` and the functions that follow it.
 pub opaque type Builder {
@@ -41,15 +42,27 @@ pub opaque type Builder {
     port: Int,
     ip: Option(String),
     name: Option(String),
+    protocols: Option(Protocols),
     tls: Option(Tls),
-    http3: Bool,
     compress: Bool,
     options: Dict(Atom, Dynamic),
   )
 }
 
-type Tls {
-  Tls(certfile: String, keyfile: String)
+/// The protocols a listener serves over TCP, and no others. HTTP/3 runs over
+/// UDP and is added with `tls.http3`.
+pub type Protocols {
+  /// HTTP/1.1. With `tls`, a client that speaks only HTTP/2 is refused.
+  Http1Only
+  /// HTTP/2. With `tls`, a client that speaks only HTTP/1.1 is refused.
+  /// Without it, clients must open with HTTP/2 straight away, known as h2c
+  /// with prior knowledge, which browsers don't do. WebSocket sessions need
+  /// HTTP/1.1, so there are none.
+  Http2Only
+  /// Both on the one port. With `tls`, a client that speaks HTTP/2 gets it.
+  /// Without it, a connection that opens with HTTP/2 straight away is
+  /// HTTP/2, and any other is HTTP/1.1.
+  Http1AndHttp2
 }
 
 /// A started listener.
@@ -64,8 +77,8 @@ pub fn new(handler: fn(Request) -> Response) -> Builder {
     port: 4000,
     ip: None,
     name: None,
+    protocols: None,
     tls: None,
-    http3: False,
     compress: False,
     options: dict.new(),
   )
@@ -89,21 +102,16 @@ pub fn name(builder: Builder, name: String) -> Builder {
   Builder(..builder, name: Some(name))
 }
 
-/// Serve over TLS with the certificate and key in these PEM files. TLS
-/// listeners serve HTTP/2 as well as HTTP/1.1.
-pub fn tls(
-  builder: Builder,
-  certfile certfile: String,
-  keyfile keyfile: String,
-) -> Builder {
-  Builder(..builder, tls: Some(Tls(certfile:, keyfile:)))
+/// The protocols to serve over TCP. Defaults to `Http1Only`, and to
+/// `Http1AndHttp2` with TLS, set with `tls` or with `option("tls", ..)`.
+pub fn protocols(builder: Builder, protocols: Protocols) -> Builder {
+  Builder(..builder, protocols: Some(protocols))
 }
 
-/// Also serve HTTP/3, over QUIC. Needs `tls`. With a fixed port, HTTP/3 is
-/// on the UDP port with the same number; with port `0` it gets a UDP port
-/// of its own: read it with `listener_quic_port`.
-pub fn http3(builder: Builder) -> Builder {
-  Builder(..builder, http3: True)
+/// Serve over TLS, with the certificate and settings built with
+/// `roadrunner_gleam/tls`.
+pub fn tls(builder: Builder, tls: Tls) -> Builder {
+  Builder(..builder, tls: Some(tls))
 }
 
 /// Compress responses with `gzip` or `deflate`, as the client's
@@ -160,7 +168,16 @@ pub fn no_heap_floor(builder: Builder) -> Builder {
 /// Set any other roadrunner listener option, such as `max_content_length`
 /// or `keep_alive_timeout`. See `roadrunner_listener:opts()` in
 /// roadrunner's docs for the full list. It overrides what the functions
-/// above set, except `routes`, which carries the handler.
+/// above set, except `routes`, which carries the handler. The functions for
+/// request bodies and the heap floor set options themselves: there, the last
+/// call wins.
+///
+/// `"tls"` takes any `ssl` option, such as the password of a key. It replaces
+/// every TLS setting, so with the `tls` function as well `start` returns an
+/// error, rather than drop a certificate asked of clients. The listener
+/// serves HTTP/1.1 and HTTP/2 then, as with `tls`. For HTTP/3 too, set
+/// `"protocols"` to `http1`, `http2` and `http3`. Without TLS, `http3` there
+/// is an error from `start`.
 pub fn option(builder: Builder, name: String, value: Dynamic) -> Builder {
   let options = dict.insert(builder.options, atom.create(name), value)
   Builder(..builder, options:)
@@ -234,7 +251,7 @@ fn listener_name(builder: Builder) -> Atom {
 
 fn listener_options(builder: Builder) -> Result(Dict(Atom, Dynamic), String) {
   use ip <- try_ip(builder.ip)
-  use protocols <- try_protocols(builder)
+  use tls <- try_tls(builder)
   let ip = case ip {
     Some(ip) -> [#("ip", ip)]
     None -> []
@@ -245,14 +262,17 @@ fn listener_options(builder: Builder) -> Result(Dict(Atom, Dynamic), String) {
     ]
     False -> []
   }
-  let tls = case builder.tls {
-    Some(tls) -> [#("tls", tls_options(tls))]
+  let tls = case tls {
+    Some(tls) -> [#("tls", tls)]
     None -> []
   }
   let options =
     [
       #("port", dynamic.int(builder.port)),
-      #("protocols", dynamic.list(list.map(protocols, atom_dynamic))),
+      #(
+        "protocols",
+        dynamic.list(list.map(protocol_names(builder), atom_dynamic)),
+      ),
       ..list.flatten([ip, tls, middlewares])
     ]
     |> list.map(fn(option) { #(atom.create(option.0), option.1) })
@@ -278,23 +298,36 @@ fn try_ip(
   }
 }
 
-fn try_protocols(
+fn try_tls(
   builder: Builder,
-  next: fn(List(String)) -> Result(a, String),
+  next: fn(Option(Dynamic)) -> Result(a, String),
 ) -> Result(a, String) {
-  case builder.tls, builder.http3 {
-    None, False -> next(["http1"])
-    None, True -> Error("http3 needs tls")
-    Some(_), False -> next(["http1", "http2"])
-    Some(_), True -> next(["http1", "http2", "http3"])
+  case builder.tls, has_tls_option(builder) {
+    None, _ -> next(None)
+    Some(_), True -> Error("tls is set twice, with tls and with option")
+    Some(tls), False ->
+      case tls.to_options(tls) {
+        Ok(options) -> next(Some(options))
+        Error(reason) -> Error(reason)
+      }
   }
 }
 
-fn tls_options(tls: Tls) -> Dynamic {
-  dynamic.list([
-    tuple2(atom_dynamic("certfile"), dynamic.string(tls.certfile)),
-    tuple2(atom_dynamic("keyfile"), dynamic.string(tls.keyfile)),
-  ])
+fn protocol_names(builder: Builder) -> List(String) {
+  let has_tls = option.is_some(builder.tls) || has_tls_option(builder)
+  let tcp = case builder.protocols, has_tls {
+    Some(Http1Only), _ | None, False -> ["http1"]
+    Some(Http2Only), _ -> ["http2"]
+    Some(Http1AndHttp2), _ | None, True -> ["http1", "http2"]
+  }
+  case option.map(builder.tls, tls.has_http3) {
+    Some(True) -> list.append(tcp, ["http3"])
+    Some(False) | None -> tcp
+  }
+}
+
+fn has_tls_option(builder: Builder) -> Bool {
+  dict.has_key(builder.options, atom.create("tls"))
 }
 
 fn atom_dynamic(name: String) -> Dynamic {
@@ -303,9 +336,6 @@ fn atom_dynamic(name: String) -> Dynamic {
 
 @external(erlang, "roadrunner_gleam_ffi", "routes")
 fn routes(handler: fn(Request) -> Response) -> Dynamic
-
-@external(erlang, "roadrunner_gleam_ffi", "tuple2")
-fn tuple2(a: Dynamic, b: Dynamic) -> Dynamic
 
 @external(erlang, "roadrunner_gleam_ffi", "parse_ip")
 fn parse_ip(ip: String) -> Result(Dynamic, Nil)

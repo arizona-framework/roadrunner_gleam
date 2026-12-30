@@ -154,8 +154,9 @@ pub fn peer(request: Request) -> Result(ConnectionInfo, Nil)
 @external(erlang, "roadrunner_gleam_ffi", "local_address")
 pub fn local_address(request: Request) -> Result(ConnectionInfo, Nil)
 
-/// The certificate the client sent over TLS, DER-encoded. Fails on plain
-/// connections and when the client sent none.
+/// The certificate the client sent over TLS, DER-encoded. Clients send one
+/// only when asked, with `tls.client_certificate`. Fails when the client
+/// sent none, on plain connections and over HTTP/3.
 @external(erlang, "roadrunner_gleam_ffi", "peer_certificate")
 pub fn peer_certificate(request: Request) -> Result(BitArray, Nil)
 
