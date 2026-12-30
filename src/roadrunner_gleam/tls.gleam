@@ -26,10 +26,15 @@ pub opaque type Tls {
   Tls(
     certfile: String,
     keyfile: String,
+    password: Option(Password),
     http3: Bool,
     client_certificate: Option(#(ClientCertificate, String)),
   )
 }
+
+/// Kept in a function, which prints without what it returns.
+type Password =
+  fn() -> Dynamic
 
 /// What becomes of a client that sends no certificate when asked for one.
 pub type ClientCertificate {
@@ -41,7 +46,22 @@ pub type ClientCertificate {
 
 /// Serve the certificate and key in these PEM files.
 pub fn new(certfile certfile: String, keyfile keyfile: String) -> Tls {
-  Tls(certfile:, keyfile:, http3: False, client_certificate: None)
+  Tls(
+    certfile:,
+    keyfile:,
+    password: None,
+    http3: False,
+    client_certificate: None,
+  )
+}
+
+/// The password of an encrypted key. With a wrong one, or without one, `start`
+/// returns an error that names the file, and so it does for a key whose
+/// encryption Erlang doesn't know. With a key from a named pipe, Erlang/OTP 27
+/// finds that out only when a client connects. Printing the `Tls` value
+/// doesn't show the password, and neither do errors and crash reports.
+pub fn password(tls: Tls, password: String) -> Tls {
+  Tls(..tls, password: Some(hidden_password(password)))
 }
 
 /// Also serve HTTP/3, over QUIC. With a fixed port, HTTP/3 is on the UDP
@@ -78,21 +98,36 @@ pub fn has_http3(tls: Tls) -> Bool {
   tls.http3
 }
 
-/// The `ssl` options for the listener.
+/// The `ssl` options for the listener. `ssl` on Erlang/OTP 27 decodes the key
+/// only when a client connects, so its password is tried here.
 @internal
 pub fn to_options(tls: Tls) -> Result(Dynamic, String) {
   case tls.client_certificate, tls.http3 {
     Some(#(Required, _)), True ->
       Error("http3 cannot require client certificates")
     client_certificate, _ ->
-      [
-        #("certfile", dynamic.string(tls.certfile)),
-        #("keyfile", dynamic.string(tls.keyfile)),
-        ..client_certificate_options(client_certificate)
-      ]
-      |> list.map(fn(option) { tuple2(atom_dynamic(option.0), option.1) })
-      |> dynamic.list
-      |> Ok
+      case check_password(tls.keyfile, tls.password) {
+        Ok(Nil) ->
+          [
+            #("certfile", dynamic.string(tls.certfile)),
+            #("keyfile", dynamic.string(tls.keyfile)),
+            ..list.append(
+              password_options(tls.password),
+              client_certificate_options(client_certificate),
+            )
+          ]
+          |> list.map(fn(option) { tuple2(atom_dynamic(option.0), option.1) })
+          |> dynamic.list
+          |> Ok
+        Error(reason) -> Error(tls.keyfile <> ": " <> reason)
+      }
+  }
+}
+
+fn password_options(password: Option(Password)) -> List(#(String, Dynamic)) {
+  case password {
+    None -> []
+    Some(password) -> [#("password", function_dynamic(password))]
   }
 }
 
@@ -115,3 +150,15 @@ fn atom_dynamic(name: String) -> Dynamic {
 
 @external(erlang, "roadrunner_gleam_ffi", "tuple2")
 fn tuple2(a: Dynamic, b: Dynamic) -> Dynamic
+
+@external(erlang, "roadrunner_gleam_ffi", "hidden_password")
+fn hidden_password(password: String) -> Password
+
+@external(erlang, "roadrunner_gleam_ffi", "check_password")
+fn check_password(
+  keyfile: String,
+  password: Option(Password),
+) -> Result(Nil, String)
+
+@external(erlang, "roadrunner_gleam_ffi", "identity")
+fn function_dynamic(password: Password) -> Dynamic

@@ -2,6 +2,7 @@
 -export([request/4, silence_logger/0, write_cert/1, tls_get/1, alpn/1]).
 -export([ws_connect/2, ws_send/3, ws_recv/1, ws_close/1, open_get/2, raw_request/2]).
 -export([unix_get/1, unix_address/1, curl/1, h3_request/4, ws_closed/1]).
+-export([contains/2, until_closed/2, throttled/3, hold/0, with_pipe/2, cut_in_half/1, capture_log/1, log/2, write_encrypted_cert/3]).
 -export([try_curl/1, write_client_certs/1, server_options/2]).
 -export([min_heap_size/0, default_min_heap_size/0, rounded_heap_size/1, alloc/0]).
 
@@ -54,6 +55,68 @@ write_client_certs(Dir) ->
         Write(~"client.pem", [{'Certificate', Get(cert, Client)}]),
         Write(~"client_key.pem", [Get(key, Client)])
     }.
+
+%% A certificate and its key, encrypted with `Password`, as PEM files under
+%% `Dir`: the key as PKCS#8 or in the older, "traditional" way. `secp256k1` is
+%% PKCS#8 with a key on that curve.
+write_encrypted_cert(Dir, Kind, Password) ->
+    ok = filelib:ensure_path(Dir),
+    File = fun(Name) -> filename:join(Dir, Name) end,
+    ok = file:write_file(File(~"password"), Password),
+    Encrypt =
+        case Kind of
+            traditional -> [~"ec -aes256 -in ", File(~"plain.pem")];
+            unsupported -> [~"pkcs8 -topk8 -v1 PBE-SHA1-3DES -in ", File(~"plain.pem")];
+            _ -> [~"pkcs8 -topk8 -v2 aes-256-cbc -in ", File(~"plain.pem")]
+        end,
+    Curve =
+        case Kind of
+            secp256k1 -> ~"secp256k1";
+            _ -> ~"prime256v1"
+        end,
+    ok = openssl([~"ecparam -genkey -name ", Curve, ~" -noout -out ", File(~"plain.pem")]),
+    ok = openssl([Encrypt, ~" -out ", File(~"key.pem"), ~" -passout file:", File(~"password")]),
+    ok = openssl([
+        ~"req -x509 -new -subj /CN=localhost -days 2 -key ", File(~"plain.pem"),
+        ~" -out ", File(~"cert.pem")
+    ]),
+    {File(~"cert.pem"), File(~"key.pem")}.
+
+%% Cut a file in half, as a copy that broke off.
+cut_in_half(File) ->
+    {ok, Content} = file:read_file(File),
+    ok = file:write_file(File, binary:part(Content, 0, byte_size(Content) div 2)),
+    nil.
+
+%% `Fun` with the path of a named pipe that gives the content of `File` once, to
+%% its first reader. `timeout`, where there is one, ends a writer without any.
+with_pipe(File, Fun) ->
+    Pipe = <<File/binary, ".pipe">>,
+    _ = file:delete(Pipe),
+    "" = shell(["mkfifo ", Pipe]),
+    Script = iolist_to_binary(["cat ", File, " > ", Pipe]),
+    {Program, Args} =
+        case os:find_executable("timeout") of
+            false -> {"/bin/sh", [~"-c", Script]};
+            Timeout -> {Timeout, [~"20", ~"sh", ~"-c", Script]}
+        end,
+    _ = open_port({spawn_executable, Program}, [{args, Args}]),
+    try
+        Fun(Pipe)
+    after
+        ok = file:delete(Pipe)
+    end.
+
+shell(Command) ->
+    os:cmd(binary_to_list(iolist_to_binary(Command))).
+
+openssl(Args) ->
+    Command = binary_to_list(iolist_to_binary([~"openssl ", Args, ~" 2>&1 && echo done"])),
+    Output = os:cmd(Command),
+    case lists:suffix("done\n", Output) of
+        true -> ok;
+        false -> error({openssl_failed, Output})
+    end.
 
 %% The `ssl` options for a server's certificate, as `option` takes them.
 server_options(CertFile, KeyFile) ->
@@ -198,6 +261,86 @@ raw_request(Port, Request) ->
     ok = gen_tcp:send(Socket, Request),
     recv_all(Socket, <<>>).
 
+contains(Data, Part) ->
+    binary:match(Data, Part) =/= nomatch.
+
+%% Send these bytes and nothing more, and wait for the server to close: what it
+%% sent until then, and after how many milliseconds it closed.
+until_closed(Port, Bytes) ->
+    {ok, Socket} = gen_tcp:connect("127.0.0.1", Port, [binary, {active, false}]),
+    Start = erlang:monotonic_time(millisecond),
+    ok = gen_tcp:send(Socket, Bytes),
+    Data = recv_all(Socket, <<>>),
+    {Data, erlang:monotonic_time(millisecond) - Start}.
+
+%% Whether the listener refuses a request for its `max_concurrent_requests`,
+%% while the handler holds the one that `Hold` makes, with `hold/0`. A client may
+%% try a refused request again, so what `Request` gets in the end says nothing.
+%% Both end once the first is let go, so no client is left behind.
+throttled(Name, Hold, Request) ->
+    true = register(?MODULE, self()),
+    {_, HoldRef} = spawn_monitor(fun() -> catch Hold() end),
+    Held =
+        receive
+            {held, Pid} -> Pid
+        after 10000 -> error(nothing_is_held)
+        end,
+    {_, RequestRef} = spawn_monitor(fun() -> catch Request() end),
+    Throttled = throttled_or_done(binary_to_atom(Name), RequestRef),
+    Held ! release,
+    _ = [
+        receive
+            {'DOWN', Ref, process, _, _} -> ok
+        after 10000 -> ok
+        end
+     || Ref <- [HoldRef, RequestRef]
+    ],
+    true = unregister(?MODULE),
+    Throttled.
+
+throttled_or_done(Listener, Ref) ->
+    case roadrunner_listener:info(Listener) of
+        #{throttled := Count} when Count > 0 ->
+            true;
+        #{} ->
+            receive
+                {'DOWN', Ref, process, _, _} = Down ->
+                    self() ! Down,
+                    #{throttled := Count} = roadrunner_listener:info(Listener),
+                    Count > 0
+            after 100 -> throttled_or_done(Listener, Ref)
+            end
+    end.
+
+%% Called by a handler: tell the test, and wait until it lets go.
+hold() ->
+    ?MODULE ! {held, self()},
+    receive
+        release -> nil
+    after 40000 -> nil
+    end.
+
+%% What is logged while `Fun` runs, as text, and the queries of requests that
+%% the log's metadata has.
+capture_log(Fun) ->
+    ok = logger:add_handler(?MODULE, ?MODULE, #{config => self(), level => all}),
+    try
+        _ = Fun(),
+        captured([], [])
+    after
+        ok = logger:remove_handler(?MODULE)
+    end.
+
+captured(Texts, Queries) ->
+    receive
+        {?MODULE, Text, Query} -> captured([Texts, Text], Queries ++ Query)
+    after 500 -> {unicode:characters_to_binary(Texts), Queries}
+    end.
+
+log(#{meta := Meta} = Event, #{config := Pid}) ->
+    Text = logger_formatter:format(Event, #{}),
+    Pid ! {?MODULE, Text, [Query || #{query := Query} <- [Meta]]}.
+
 %% The body of a GET over the Unix socket at `Path`, whose file is then deleted.
 unix_get(Path) ->
     {ok, Socket} = gen_tcp:connect({local, Path}, 0, [binary, {active, false}]),
@@ -286,14 +429,16 @@ quiche(Url, Method, Body) ->
             <<>> -> [];
             _ -> [~"--body", ~"/in/body"]
         end,
-    Output = docker(
-        [
-            ~"run", ~"--rm", ~"--network", ~"host", ~"-v", iolist_to_binary([Dir, ~":/in:ro"]),
-            ?QUICHE_IMAGE, ~"quiche-client", ~"--no-verify", ~"--method", Method
-        ] ++ BodyArgs ++ [Url]
-    ),
-    ok = file:del_dir_r(Dir),
-    Output.
+    try
+        docker(
+            [
+                ~"run", ~"--rm", ~"--network", ~"host", ~"-v", iolist_to_binary([Dir, ~":/in:ro"]),
+                ?QUICHE_IMAGE, ~"quiche-client", ~"--no-verify", ~"--method", Method
+            ] ++ BodyArgs ++ [Url]
+        )
+    after
+        ok = file:del_dir_r(Dir)
+    end.
 
 %% Docker can take over ten seconds to start the first container on a CI
 %% runner. gleeunit gives a whole test 50 seconds, so the limit stays below.
