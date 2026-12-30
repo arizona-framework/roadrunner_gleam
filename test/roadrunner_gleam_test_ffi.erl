@@ -279,13 +279,13 @@ until_closed(Port, Bytes) ->
 %% Both end once the first is let go, so no client is left behind.
 throttled(Name, Hold, Request) ->
     true = register(?MODULE, self()),
-    {_, HoldRef} = spawn_monitor(fun() -> catch Hold() end),
+    {_, HoldRef} = spawn_monitor(fun() -> ended(Hold) end),
     Held =
         receive
             {held, Pid} -> Pid
         after 10000 -> error(nothing_is_held)
         end,
-    {_, RequestRef} = spawn_monitor(fun() -> catch Request() end),
+    {_, RequestRef} = spawn_monitor(fun() -> ended(Request) end),
     Throttled = throttled_or_done(binary_to_atom(Name), RequestRef),
     Held ! release,
     _ = [
@@ -297,6 +297,15 @@ throttled(Name, Hold, Request) ->
     ],
     true = unregister(?MODULE),
     Throttled.
+
+%% A client that is refused or cut off fails, which says nothing here.
+ended(Client) ->
+    try
+        _ = Client(),
+        ok
+    catch
+        _:_ -> ok
+    end.
 
 throttled_or_done(Listener, Ref) ->
     case roadrunner_listener:info(Listener) of
