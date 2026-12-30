@@ -45,6 +45,7 @@ pub opaque type Builder {
     protocols: Option(Protocols),
     tls: Option(Tls),
     compress: Bool,
+    log_crash_values: Bool,
     options: Dict(Atom, Dynamic),
   )
 }
@@ -80,6 +81,7 @@ pub fn new(handler: fn(Request) -> Response) -> Builder {
     protocols: None,
     tls: None,
     compress: False,
+    log_crash_values: False,
     options: dict.new(),
   )
 }
@@ -121,6 +123,67 @@ pub fn tls(builder: Builder, tls: Tls) -> Builder {
 /// responses, are sent as they are.
 pub fn compress(builder: Builder) -> Builder {
   Builder(..builder, compress: True)
+}
+
+/// The most bytes a request body may have. A larger one is answered with a
+/// `413`, or, with `read_body_on_demand`, its read fails with `BodyTooLarge`
+/// and the handler picks the status. Defaults to `10_485_760` (10 MB). It
+/// bounds uploads to a Wisp app too, before Wisp's own limit for files.
+pub fn max_content_length(builder: Builder, bytes: Int) -> Builder {
+  option(builder, "max_content_length", dynamic.int(bytes))
+}
+
+/// The most connections open at once, at least 1. One more is closed without
+/// a response, and over HTTP/3 it gets no answer at all. Defaults to `16_384`.
+/// The system's limit on open files counts too, where it is lower.
+pub fn max_clients(builder: Builder, connections: Int) -> Builder {
+  option(builder, "max_clients", dynamic.int(connections))
+}
+
+/// The most HTTP/2 and HTTP/3 requests handled at once, at least 1, over all
+/// connections: there, one connection carries many. No limit by default.
+/// One more is refused before the handler runs, without a status, and
+/// clients may try it again.
+///
+/// HTTP/1.1 requests don't count, and a listener without TLS serves nothing
+/// else by default: `max_clients` bounds those, as each has a connection of
+/// its own. Roadrunner's `overload_mode`, set with `option`, can make
+/// requests wait instead, or count HTTP/1.1 too.
+pub fn max_concurrent_requests(builder: Builder, requests: Int) -> Builder {
+  option(builder, "max_concurrent_requests", dynamic.int(requests))
+}
+
+/// How long a client may take to send a request, in milliseconds. Defaults
+/// to `30_000`. It never stops a handler.
+///
+/// Over HTTP/1.1 it is for the first request of a connection; later ones
+/// have `keep_alive_timeout`. Over HTTP/2 and HTTP/3 a body read before the
+/// handler runs has the longer of the two. With `read_body_on_demand` it
+/// bounds reading the body as well, so slow uploads need more.
+pub fn request_timeout(builder: Builder, milliseconds: Int) -> Builder {
+  option(builder, "request_timeout", dynamic.int(milliseconds))
+}
+
+/// How long a connection may stay open without a request, in milliseconds.
+/// Defaults to `60_000`, and is at least a second over HTTP/2 and HTTP/3. It
+/// also closes an HTTP/2 connection that never sent a request.
+pub fn keep_alive_timeout(builder: Builder, milliseconds: Int) -> Builder {
+  option(builder, "keep_alive_timeout", dynamic.int(milliseconds))
+}
+
+/// Show the values in the log of a crash, such as the one that a `let assert`
+/// did not match. By default `redacted` stands in their place. The message of
+/// a `panic` is logged either way.
+///
+/// For development only: the log can then hold cookies, tokens and passwords.
+///
+/// ```gleam
+/// roadrunner_gleam.new(handle)
+/// |> roadrunner_gleam.log_crash_values
+/// |> roadrunner_gleam.start
+/// ```
+pub fn log_crash_values(builder: Builder) -> Builder {
+  Builder(..builder, log_crash_values: True)
 }
 
 /// Leave request bodies unread until the handler reads them with
@@ -165,19 +228,20 @@ pub fn no_heap_floor(builder: Builder) -> Builder {
   )
 }
 
-/// Set any other roadrunner listener option, such as `max_content_length`
-/// or `keep_alive_timeout`. See `roadrunner_listener:opts()` in
-/// roadrunner's docs for the full list. It overrides what the functions
-/// above set, except `routes`, which carries the handler. The functions for
-/// request bodies and the heap floor set options themselves: there, the last
-/// call wins.
+/// Set any other roadrunner listener option, such as `send_timeout` or
+/// `rate_limit`. See `roadrunner_listener:opts()` in roadrunner's docs for
+/// the full list. It overrides what the functions above set, except `routes`,
+/// which carries the handler. The functions for limits, timeouts, request
+/// bodies and the heap floor set options themselves: there, the last call
+/// wins. `"log"` and `log_crash_values` go together.
 ///
-/// `"tls"` takes any `ssl` option, such as the password of a key. It replaces
-/// every TLS setting, so with the `tls` function as well `start` returns an
-/// error, rather than drop a certificate asked of clients. The listener
-/// serves HTTP/1.1 and HTTP/2 then, as with `tls`. For HTTP/3 too, set
-/// `"protocols"` to `http1`, `http2` and `http3`. Without TLS, `http3` there
-/// is an error from `start`.
+/// `"tls"` takes any `ssl` option. It replaces every TLS setting, so with the
+/// `tls` function as well `start` returns an error, rather than drop a
+/// certificate asked of clients. The listener serves HTTP/1.1 and HTTP/2
+/// then, as with `tls`. For HTTP/3 too, set `"protocols"` to `http1`, `http2`
+/// and `http3`. Without TLS, `http3` there is an error from `start`. On
+/// Erlang/OTP 27, a wrong password for the key set here shows only when
+/// clients connect; with `tls.password`, `start` returns an error.
 pub fn option(builder: Builder, name: String, value: Dynamic) -> Builder {
   let options = dict.insert(builder.options, atom.create(name), value)
   Builder(..builder, options:)
@@ -277,11 +341,13 @@ fn listener_options(builder: Builder) -> Result(Dict(Atom, Dynamic), String) {
     ]
     |> list.map(fn(option) { #(atom.create(option.0), option.1) })
     |> dict.from_list
+  let options = dict.merge(options, builder.options)
+  let options = case builder.log_crash_values {
+    True -> show_crash_values(options)
+    False -> options
+  }
   // The routes carry the handler, so an `option` never replaces them.
-  Ok(
-    dict.merge(options, builder.options)
-    |> dict.insert(atom.create("routes"), routes(builder.handler)),
-  )
+  Ok(dict.insert(options, atom.create("routes"), routes(builder.handler)))
 }
 
 fn try_ip(
@@ -336,6 +402,9 @@ fn atom_dynamic(name: String) -> Dynamic {
 
 @external(erlang, "roadrunner_gleam_ffi", "routes")
 fn routes(handler: fn(Request) -> Response) -> Dynamic
+
+@external(erlang, "roadrunner_gleam_ffi", "show_crash_values")
+fn show_crash_values(options: Dict(Atom, Dynamic)) -> Dict(Atom, Dynamic)
 
 @external(erlang, "roadrunner_gleam_ffi", "parse_ip")
 fn parse_ip(ip: String) -> Result(Dynamic, Nil)

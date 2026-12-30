@@ -15,6 +15,7 @@
 
 %% Listener
 -export([start_link/2, stop/1, drain/2, listener_port/1, listener_quic_port/1, parse_ip/1, routes/1, tuple2/2]).
+-export([show_crash_values/1, hidden_password/1, check_password/2]).
 
 %% Request
 -export([
@@ -268,6 +269,65 @@ routes(Handler) ->
 
 tuple2(A, B) ->
     {A, B}.
+
+%% The `log` map set with `option` keeps its keys, `redact` among them. One that
+%% is no map is left for roadrunner to refuse.
+show_crash_values(#{log := Log} = Options) when is_map(Log) ->
+    Options#{log := maps:merge(#{redact => false}, Log)};
+show_crash_values(#{log := _} = Options) ->
+    Options;
+show_crash_values(Options) ->
+    Options#{log => #{redact => false}}.
+
+%% In a fun, which prints without the password. As a list of its bytes, as
+%% `public_key` takes no binary for a key encrypted in the older way.
+hidden_password(Password) ->
+    fun() -> binary_to_list(Password) end.
+
+%% Whether the password opens the key, found and decoded as `ssl` does. A key
+%% that is not encrypted, or a file that cannot be read, is left to `ssl`, and so
+%% is one that is no regular file: a named pipe gives the key only once. What the
+%% decoder raises can hold bytes of the key, so it goes no further.
+check_password(KeyFile, Password) ->
+    case read_regular_file(KeyFile) of
+        {ok, Pem} ->
+            try encrypted_keys(Pem) of
+                [] -> {ok, nil};
+                [Entry | _] -> check_password_of(Entry, Password)
+            catch
+                _:_ -> {error, ~"the file is damaged, or the key is encrypted in a way that Erlang cannot decode"}
+            end;
+        {error, _} ->
+            {ok, nil}
+    end.
+
+read_regular_file(File) ->
+    case file:read_file_info(File) of
+        {ok, #file_info{type = regular}} -> file:read_file(File);
+        {ok, #file_info{}} -> {error, not_regular};
+        {error, _} = Error -> Error
+    end.
+
+encrypted_keys(Pem) ->
+    [
+        Entry
+     || {Type, _, Cipher} = Entry <- public_key:pem_decode(Pem),
+        Cipher =/= not_encrypted,
+        lists:member(Type, ['RSAPrivateKey', 'DSAPrivateKey', 'ECPrivateKey', 'PrivateKeyInfo'])
+    ].
+
+check_password_of(_Entry, none) ->
+    {error, ~"the key needs a password"};
+check_password_of(Entry, {some, Password}) ->
+    try public_key:pem_entry_decode(Entry, Password()) of
+        Key when is_tuple(Key), element(1, Key) =/= error -> {ok, nil};
+        _ -> {error, not_opened()}
+    catch
+        _:_ -> {error, not_opened()}
+    end.
+
+not_opened() ->
+    ~"the password is wrong, or the key is encrypted in a way that Erlang cannot decode".
 
 %% --------------------------------------------------------------------
 %% Request

@@ -97,8 +97,30 @@ tls.new(certfile: "cert.pem", keyfile: "key.pem")
 HTTP/3 cannot ask for certificates, so leave `tls.http3` out when you need
 them.
 
-Any other Roadrunner listener option, such as `max_content_length` or
-`keep_alive_timeout`, can be set with `roadrunner_gleam.option`.
+A key encrypted with a password takes `tls.password`:
+
+```gleam
+tls.new(certfile: "cert.pem", keyfile: "key.pem")
+|> tls.password(password)
+```
+
+## Limits and timeouts
+
+```gleam
+roadrunner_gleam.new(handle)
+|> roadrunner_gleam.max_content_length(1_000_000)
+|> roadrunner_gleam.max_clients(5000)
+|> roadrunner_gleam.max_concurrent_requests(1000)
+|> roadrunner_gleam.request_timeout(10_000)
+|> roadrunner_gleam.keep_alive_timeout(30_000)
+|> roadrunner_gleam.start
+```
+
+Any other Roadrunner listener option, such as `send_timeout` or
+`rate_limit`, can be set with `roadrunner_gleam.option`.
+
+While developing, `roadrunner_gleam.log_crash_values` shows the values in the
+log of a crash, which are hidden by default.
 
 ## What works
 
